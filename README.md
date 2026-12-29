@@ -17,6 +17,8 @@ Kinsppl: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="kinsppl
 
 Blue Jesus: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="bluejesus" defer></script>`
 
+Bluejesus Map (maps.bluejesus.design): no line. The map has its own small counter in `app.js` of kinsppl/map. It asks `GET /ask` first, then sends `POST /hit` with `site: "map"`, only after the person agreed to its Privacy Policy.
+
 ## Good to know
 
 - To stop counting your own browser, open each website once with `#notme` at the end of the address. `#countme` undoes it.
