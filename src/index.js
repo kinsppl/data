@@ -3,7 +3,7 @@
 // POST /hit   one visit: counted, then sent to Telegram straight away
 // GET  /test  setup check: finds your Telegram ID, then sends one test message
 // POST /letter a signed letter of intent for the Revival Cape: saved, then sent to Telegram as a PDF, and to the signer by email
-// Schedule    the daily summary at 5 am Toronto time
+// Schedule    the daily summary at 5 am Toronto time, and on Mondays the summary of the week before
 // Secrets: DATA_BOT_TOKEN, TELEGRAM_ADMIN_ID. For emails to signers: RESEND_API_KEY and MAIL_FROM (nothing is emailed without both)
 import { DurableObject } from 'cloudflare:workers';
 import { CLIENT } from './client.js';
@@ -122,6 +122,7 @@ export default {
     await env.COUNTER.getByName('main').sendWaiting();
     if (torontoTime(event.scheduledTime).hour !== SUMMARY_HOUR) return;
     await env.COUNTER.getByName('main').summary(event.scheduledTime);
+    await env.COUNTER.getByName('main').week(event.scheduledTime);
   },
 };
 
@@ -231,6 +232,25 @@ export class Counter extends DurableObject {
     this.sql.exec("INSERT INTO meta VALUES ('summary', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", day);
     this.sql.exec('DELETE FROM visits WHERE at < ?', ms - 90 * DAY_MS);
     this.sql.exec('DELETE FROM visitors WHERE last < ?', ms - 365 * DAY_MS);
+  }
+
+  // Mondays: Monday to Sunday of the week before, next to the week before that. Someone who came on three days is one visitor.
+  async week(ms) {
+    const { day: today } = torontoTime(ms);
+    if (new Date(today + 'T12:00:00Z').getUTCDay() !== 1) return;
+    if (this.sql.exec("SELECT v FROM meta WHERE k = 'week'").toArray()[0]?.v === today) return;
+    const back = n => new Date(Date.parse(today + 'T12:00:00Z') - n * DAY_MS).toISOString().slice(0, 10);
+    const span = (site, a, b) => this.sql.exec('SELECT COUNT(DISTINCT id) people, COUNT(DISTINCT CASE WHEN is_new = 1 THEN id END) fresh, COUNT(*) visits FROM visits WHERE site = ? AND day BETWEEN ? AND ?', site, a, b).one();
+    const top = (column, site) => this.sql.exec(`SELECT ${column} name, COUNT(DISTINCT id) n FROM visits WHERE site = ? AND day BETWEEN ? AND ? GROUP BY ${column} ORDER BY n DESC, name LIMIT 3`, site, back(7), back(1)).toArray().map(r => `${r.name} ${r.n}`).join(' · ');
+    const say = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+    const blocks = Object.entries(SITES).map(([site, name]) => {
+      const c = span(site, back(7), back(1)), p = span(site, back(14), back(8)), lines = [name, `${plural(c.people, 'visitor')} (${p.people} the week before)`];
+      if (c.people) lines.push(`${c.fresh} new, ${c.people - c.fresh} returning`, plural(c.visits, 'visit'), `From: ${top('source', site)}`, `Places: ${top('place', site)}`);
+      return lines.join('\n');
+    });
+    const letters = this.sql.exec('SELECT at FROM letters WHERE at > ?', ms - 9 * DAY_MS).toArray().filter(l => { const d = torontoTime(l.at).day; return d >= back(7) && d <= back(1); }).length;
+    if (!await this.send(`🗓 Your week: ${say(back(7))} to ${say(back(1))}\n\n${blocks.join('\n\n')}\n\n${plural(letters, 'signed letter')}`)) throw new Error('Week not sent');
+    this.sql.exec("INSERT INTO meta VALUES ('week', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", today);
   }
 
   // Never shows a secret or an ID on the page. The ID goes only to the person who wrote to the bot.
