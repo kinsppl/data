@@ -20,6 +20,8 @@ Blue Jesus: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="blue
 ## Good to know
 
 - To stop counting your own browser, open each website once with `#notme` at the end of the address. `#countme` undoes it.
+- Visits from Quebec, the EU and EEA, the UK and Switzerland are not counted, because the law there wants a yes first.
+- The privacy policies of both websites describe what is kept. Change them when this changes.
 - A new website address must be added to `ORIGINS` in `src/index.js`.
 - Kept: a random ID per browser (deleted after a year without a visit), and each visit's time, city, country and source (deleted after 90 days). IP addresses are not saved.
 - Letters of intent for the Revival Cape (`POST /letter`) are kept until deleted: name, email, price, signature and time. One per email. `src/letter.js` holds the words and makes the PDF. The cape page has a copy of the same file.
