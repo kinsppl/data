@@ -1,6 +1,6 @@
 # Data
 
-Sends a Telegram message when someone opens Kinsppl or Blue Jesus, and a summary of the day before at 5 am Toronto time.
+Sends a Telegram message when someone opens Kinsppl or Blue Jesus, and a summary of the day before at 5 am Toronto time. On Mondays, a summary of the whole week too.
 
 It runs on Cloudflare Workers, separate from Kinsmusic.
 
