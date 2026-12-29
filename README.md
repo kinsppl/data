@@ -11,6 +11,16 @@ It runs on Cloudflare Workers, separate from Kinsmusic.
 
 - `RESEND_API_KEY` and `MAIL_FROM`: only for the email copy of a signed letter. Without both, nothing is emailed. `MAIL_REPLY_TO` is optional.
 
+- `MAPS_GITHUB_TOKEN`: lets the bot start the **Add a city** workflow in kinsppl/maps. A fine-grained GitHub token for that one repository, with Actions set to Read and write. Without it, you still get the message that a city is ready, and nothing is built.
+
+## New cities on Bluejesus Map
+
+When 3 different people from a US or Canadian city that has no map open the map, the bot starts that city's map and tells you in Telegram. Every hour it checks: a finished city gets a ✅ message, a build that takes over 3 hours gets a ⚠️ message, and the next waiting city starts. One city is built at a time.
+
+- Size: the bot reads the site size from `cities.json` on the map and the repo size from GitHub, and uses the bigger one. At 750 MB it tells you it's time to plan for more room. It stops adding cities before 900 MB, so the site stays under GitHub Pages' 1 GB limit. Waiting cities stay in the list.
+- Optional settings (Cloudflare variables): `NEW_CITY_VISITORS` (default 3) and `NEW_CITY_COUNTRIES` (default `US,CA`, because the map's safety help is written for 911).
+- Kept for this: each new city's name, country and Cloudflare's rough point for it (rounded to about 10 km), and where its map stands. Nothing about a person.
+
 ## The line each page needs, just before `</body>`
 
 Kinsppl: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="kinsppl" defer></script>`
