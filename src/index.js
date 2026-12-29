@@ -3,6 +3,7 @@
 // POST /hit   one visit: counted, then sent to Telegram straight away
 // GET  /ask    may this visit be counted? The map asks before it saves or sends anything
 // GET  /test  setup check: finds your Telegram ID, then sends one test message
+// POST /city  someone asks for a new city on the map: counted, then sent to Telegram
 // POST /letter a signed letter of intent for the Revival Cape: saved, then sent to Telegram as a PDF, and to the signer by email
 // Schedule    the daily summary at 5 am Toronto time, and on Mondays the summary of the week before
 // Secrets: DATA_BOT_TOKEN, TELEGRAM_ADMIN_ID. For emails to signers: RESEND_API_KEY and MAIL_FROM (nothing is emailed without both)
@@ -16,6 +17,9 @@ const CAPE = ['https://bluejesus.design', 'https://www.bluejesus.design', 'https
 const BOTS = /bot|crawl|spider|slurp|preview|headless|lighthouse|facebookexternalhit|whatsapp|telegram|monitor|curl|wget|python|axios|scrap/i;
 // Visits are not counted where the law wants a yes first: Quebec, the EU and EEA, the UK and Switzerland.
 export const askFirst = cf => cf?.isEUCountry === '1' || ['GB', 'NO', 'IS', 'LI', 'CH'].includes(cf?.country) || (cf?.country === 'CA' && cf?.regionCode === 'QC');
+// Computers in data centers (Amazon, Google Cloud, Microsoft, DigitalOcean, OVH, Hetzner, Oracle, Linode, Vultr) are programs, not people.
+// Apple's Private Relay, used by many iPhones, runs through Akamai, Cloudflare and Fastly, so those are never on this list.
+const MACHINES = [16509, 14618, 396982, 8075, 14061, 16276, 24940, 31898, 63949, 20473];
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SUMMARY_HOUR = 5;
 const MAX_ALERTS_PER_MINUTE = 15;
@@ -72,7 +76,8 @@ export function source(value) {
 function place(cf) {
   let country = '';
   try { if (/^[A-Z]{2}$/.test(cf?.country)) country = new Intl.DisplayNames(['en'], { type: 'region' }).of(cf.country); } catch { /* unknown code */ }
-  return [cf?.city, country].filter(Boolean).join(', ') || 'Unknown place';
+  const state = ['US', 'CA'].includes(cf?.country) && cf.region && cf.region !== cf.city ? cf.region : '';   // there are many Springfields
+  return [cf?.city, state, country].filter(Boolean).join(', ') || 'Unknown place';
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -88,6 +93,15 @@ export default {
     }
     if (request.method === 'GET' && pathname === '/test') {
       return new Response(await env.COUNTER.getByName('main').test(), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    }
+    if (request.method === 'POST' && pathname === '/city') {
+      const origin = request.headers.get('origin'), head = { 'access-control-allow-origin': 'https://maps.bluejesus.design', vary: 'origin' };
+      if (origin !== 'https://maps.bluejesus.design') return new Response(null, { status: 403 });
+      const raw = await request.text(); let name = ''; try { name = raw.length < 500 ? JSON.parse(raw).city : ''; } catch { /* not ours */ }
+      name = typeof name === 'string' ? name.normalize('NFC').replace(/\s+/g, ' ').trim() : '';
+      if (!/^[\p{L}\p{M}][\p{L}\p{M} .,'’()-]{1,59}$/u.test(name)) return new Response(null, { status: 400, headers: head });
+      const ok = await env.COUNTER.getByName('main').city(name, place(request.cf), request.headers.get('cf-connecting-ip') ?? '');
+      return new Response(null, { status: ok ? 204 : 429, headers: head });
     }
     if (pathname === '/letter') {
       const origin = request.headers.get('origin'), allow = { ...cors, 'access-control-allow-origin': origin };
@@ -107,7 +121,7 @@ export default {
 
     if (askFirst(request.cf)) return new Response(null, { status: 204 });
     const ua = request.headers.get('user-agent') ?? '';
-    if (!ua || BOTS.test(ua)) return new Response(null, { status: 204 });
+    if (!ua || BOTS.test(ua) || MACHINES.includes(Number(request.cf?.asn))) return new Response(null, { status: 204 });
 
     const raw = await request.text();
     if (raw.length > 1000) return new Response(null, { status: 413 });
@@ -138,11 +152,13 @@ export class Counter extends DurableObject {
       CREATE TABLE IF NOT EXISTS visitors (site TEXT, id TEXT, last INTEGER, PRIMARY KEY (site, id));
       CREATE TABLE IF NOT EXISTS visits (day TEXT, site TEXT, id TEXT, at INTEGER, is_new INTEGER, place TEXT, source TEXT);
       CREATE INDEX IF NOT EXISTS visits_day ON visits (day, site);
+      CREATE TABLE IF NOT EXISTS wanted (name TEXT PRIMARY KEY, n INTEGER);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, at INTEGER, email TEXT UNIQUE, name TEXT, price INTEGER, share INTEGER, sign TEXT, name_image TEXT, version TEXT, sent INTEGER DEFAULT 0);
     `);
     this.recent = [];
     this.signed = [];
+    this.asked = [];
   }
 
   count(day, site) {
@@ -171,6 +187,17 @@ export class Counter extends DurableObject {
       `Page: ${v.page}`,
       `Today: ${plural(c.people, 'visitor')} (${c.fresh} new, ${c.returning} returning)`,
     ].join('\n'));
+  }
+
+  // At most 5 cities an hour from one connection, and 100 in total.
+  async city(name, from, ip) {
+    const at = Date.now(), key = name.toLowerCase();
+    this.asked = this.asked.filter(a => at - a.at < 3600000);
+    if (this.asked.length >= 100 || this.asked.filter(a => a.ip === ip).length >= 5) return false;
+    this.asked.push({ at, ip });
+    this.sql.exec('INSERT INTO wanted VALUES (?, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1', key);
+    const { n } = this.sql.exec('SELECT n FROM wanted WHERE name = ?', key).one();
+    return this.send(`🏙 City wanted: ${name}\nAsked for ${plural(n, 'time')}\nSent from: ${from}`);
   }
 
   // One letter per email: signing again replaces the older letter.
