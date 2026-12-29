@@ -6,9 +6,11 @@
 // POST /letter a signed letter of intent for the Revival Cape: saved, then sent to Telegram as a PDF, and to the signer by email
 // Schedule    the daily summary at 5 am Toronto time, and on Mondays the summary of the week before
 // Secrets: DATA_BOT_TOKEN, TELEGRAM_ADMIN_ID. For emails to signers: RESEND_API_KEY and MAIL_FROM (nothing is emailed without both)
+// New cities for the map (src/cities.js): MAPS_GITHUB_TOKEN starts the build in kinsppl/maps. Without it you only get the message.
 import { DurableObject } from 'cloudflare:workers';
 import { CLIENT } from './client.js';
 import { PRICES, VERSION, bytes, jpeg, pdf, plain } from './letter.js';
+import * as NC from './cities.js';
 
 const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus', map: 'Bluejesus Map' };
 const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io', 'https://bluejesus.design', 'https://www.bluejesus.design', 'https://maps.bluejesus.design'];
@@ -116,7 +118,7 @@ export default {
 
     await env.COUNTER.getByName('main').visit({
       site: b.site, id: b.id, place: place(request.cf), device: device(ua), source: source(b.from),
-      page: /^[\w.-]{1,60}$/.test(b.page ?? '') ? b.page : 'home',
+      page: /^[\w.-]{1,60}$/.test(b.page ?? '') ? b.page : 'home', spot: b.site === 'map' ? NC.spot(request.cf) : null,
     });
     return new Response(null, { status: 204 });
   },
@@ -124,6 +126,7 @@ export default {
   // Runs a few times around 5 am so a failed send is tried again. The counter sends it only once.
   async scheduled(event, env) {
     await env.COUNTER.getByName('main').sendWaiting();
+    await env.COUNTER.getByName('main').cityRound();
     if (torontoTime(event.scheduledTime).hour !== SUMMARY_HOUR) return;
     await env.COUNTER.getByName('main').summary(event.scheduledTime);
     await env.COUNTER.getByName('main').week(event.scheduledTime);
@@ -139,6 +142,7 @@ export class Counter extends DurableObject {
       CREATE TABLE IF NOT EXISTS visits (day TEXT, site TEXT, id TEXT, at INTEGER, is_new INTEGER, place TEXT, source TEXT);
       CREATE INDEX IF NOT EXISTS visits_day ON visits (day, site);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS cities (key TEXT PRIMARY KEY, name TEXT, country TEXT, lat REAL, lon REAL, place TEXT, state TEXT, at INTEGER, told TEXT);
       CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, at INTEGER, email TEXT UNIQUE, name TEXT, price INTEGER, share INTEGER, sign TEXT, name_image TEXT, version TEXT, sent INTEGER DEFAULT 0);
     `);
     this.recent = [];
@@ -155,6 +159,7 @@ export class Counter extends DurableObject {
     const isNew = this.sql.exec('SELECT 1 FROM visitors WHERE site = ? AND id = ?', v.site, v.id).toArray().length === 0;
     this.sql.exec('INSERT INTO visitors VALUES (?, ?, ?) ON CONFLICT (site, id) DO UPDATE SET last = excluded.last', v.site, v.id, now);
     this.sql.exec('INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?)', day, v.site, v.id, now, isNew ? 1 : 0, v.place, v.source);
+    if (v.spot) try { await this.newCity(v.spot, v.place); } catch (e) { console.error('New city check failed', e); }
 
     this.recent = this.recent.filter(t => now - t < 60000);
     this.recent.push(now);
@@ -279,6 +284,75 @@ export class Counter extends DurableObject {
     if (!r.ok) return 'Telegram could not be reached. Reload in a minute.';
     this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('connected', '1')");
     return 'Connected. Check Telegram for the test message.';
+  }
+
+  // ---- New cities for Bluejesus Map ----
+  // The map's own list of cities, from the live site. Kept for 30 minutes.
+  async mapList(fresh) {
+    if (!fresh && this.list && Date.now() - this.list.at < 1800000) return this.list.d;
+    const r = await fetch(NC.LIST + '?t=' + Date.now(), { cf: { cacheTtl: 0 } });
+    if (!r.ok) throw new Error('map list ' + r.status);
+    const d = await r.json(); if (!Array.isArray(d.cities)) throw new Error('map list');
+    this.list = { at: Date.now(), d }; return d;
+  }
+
+  github(path, init = {}) {
+    const headers = { accept: 'application/vnd.github+json', 'user-agent': 'bluejesus-map-bot', 'x-github-api-version': '2022-11-28', ...init.headers };
+    if (this.env.MAPS_GITHUB_TOKEN) headers.authorization = `Bearer ${this.env.MAPS_GITHUB_TOKEN.trim()}`;
+    return fetch(`${this.env.GITHUB_API ?? 'https://api.github.com'}/repos/${NC.REPO}${path}`, { ...init, headers });
+  }
+
+  // The bigger of: what GitHub Pages publishes, and the whole repo with its history (GitHub suggests under 1 GB for both).
+  async sizeMB() {
+    const d = await this.mapList(true); let repo = 0;
+    try { const r = await this.github(''); if (r.ok) repo = Math.round((await r.json()).size / 1024); } catch { /* use the site size */ }
+    return Math.max(Number(d.siteMB) || 0, repo);
+  }
+
+  once(k) { if (this.sql.exec('SELECT 1 FROM meta WHERE k = ?', k).toArray().length) return false; this.sql.exec('INSERT INTO meta VALUES (?, ?)', k, String(Date.now())); return true; }
+
+  // A visitor of the map from this city. Counts people, not visits, from the last 90 days.
+  async newCity(s, place) {
+    const list = (await this.mapList()).cities;
+    if (NC.covered(list, s)) return;
+    const k = NC.key(s); let row = this.sql.exec('SELECT * FROM cities WHERE key = ?', k).toArray()[0];
+    if (!row) { this.sql.exec("INSERT INTO cities VALUES (?, ?, ?, ?, ?, ?, 'seen', ?, '')", k, s.name, s.country, s.lat, s.lon, place, Date.now()); row = { state: 'seen' }; }
+    if (row.state !== 'seen') return;
+    if (!NC.allowed(this.env, s.country)) { this.sql.exec("UPDATE cities SET state = 'other' WHERE key = ?", k); await this.send(NC.say.other(s)); return; }
+    if (this.people(place) < NC.needed(this.env)) return;
+    this.sql.exec("UPDATE cities SET state = 'queued', at = ? WHERE key = ?", Date.now(), k);
+    await this.nextCity();
+  }
+
+  people(place) { return this.sql.exec("SELECT COUNT(DISTINCT id) n FROM visits WHERE site = 'map' AND place = ?", place).one().n; }
+
+  // Starts the oldest waiting city, one at a time, unless the site is near the limit.
+  async nextCity() {
+    if (this.sql.exec("SELECT 1 FROM cities WHERE state = 'building'").toArray().length) return;
+    const c = this.sql.exec("SELECT * FROM cities WHERE state = 'queued' ORDER BY at LIMIT 1").toArray()[0];
+    if (!c) return;
+    const mb = await this.sizeMB(), lv = NC.level(mb + NC.CITY_MB);
+    if (lv !== 'ok' && this.once('size-' + lv)) await this.send(NC.say[lv](mb));
+    if (lv === 'stop') return;
+    const n = this.people(c.place);
+    if (!this.env.MAPS_GITHUB_TOKEN) { if (c.told !== 'nokey') { this.sql.exec("UPDATE cities SET told = 'nokey' WHERE key = ?", c.key); await this.send(NC.say.nokey(c, n)); } return; }
+    const r = await this.github(`/actions/workflows/${NC.WORKFLOW}/dispatches`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ref: 'main', inputs: { name: c.name, country: c.country, lat: String(c.lat), lon: String(c.lon) } }) }).catch(() => ({ ok: false, status: 0 }));
+    if (!r.ok) { if (c.told !== 'error') { this.sql.exec("UPDATE cities SET told = 'error' WHERE key = ?", c.key); await this.send(NC.say.error(c, r.status)); } return; }
+    this.sql.exec("UPDATE cities SET state = 'building', at = ?, told = 'adding' WHERE key = ?", Date.now(), c.key);
+    await this.send(NC.say.adding(c, n));
+  }
+
+  // Every hour: a finished city is announced, a stuck one is reported, and the next one starts.
+  async cityRound() {
+    try {
+      for (const c of this.sql.exec("SELECT * FROM cities WHERE state = 'building'").toArray()) {
+        const list = (await this.mapList(true)).cities;
+        if (list.some(x => NC.covered([x], c))) { this.sql.exec("UPDATE cities SET state = 'added' WHERE key = ?", c.key); await this.send(NC.say.live(c, await this.sizeMB())); }
+        else if (Date.now() - c.at > NC.BUILD_HOURS * 3600000) { this.sql.exec("UPDATE cities SET state = 'failed' WHERE key = ?", c.key); await this.send(NC.say.failed(c)); }
+      }
+      await this.nextCity();
+    } catch (e) { console.error('City round failed', e); }
   }
 
   async send(text) {
