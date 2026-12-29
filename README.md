@@ -6,7 +6,7 @@ It runs on Cloudflare Workers, separate from Kinsmusic.
 
 ## Secrets (set in Cloudflare, never in this repo)
 
-- `VISITS_BOT_TOKEN`: the token of the analytics bot
+- `DATA_BOT_TOKEN`: the token of the analytics bot
 - `TELEGRAM_ADMIN_ID`: your Telegram user ID, the same number Kinsmusic uses
 
 ## The line each page needs, just before `</body>`

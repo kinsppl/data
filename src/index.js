@@ -3,7 +3,7 @@
 // POST /hit   one visit: counted, then sent to Telegram straight away
 // GET  /test  setup check: finds your Telegram ID, then sends one test message
 // Schedule    the daily summary at 5 am Toronto time
-// Secrets: VISITS_BOT_TOKEN, TELEGRAM_ADMIN_ID
+// Secrets: DATA_BOT_TOKEN, TELEGRAM_ADMIN_ID
 import { DurableObject } from 'cloudflare:workers';
 import { CLIENT } from './client.js';
 
@@ -159,10 +159,10 @@ export class Counter extends DurableObject {
     if (this.sql.exec("SELECT 1 FROM meta WHERE k = 'connected'").toArray().length) return 'Already connected.';
     if (Date.now() - (this.tested ?? 0) < 5000) return 'Wait 5 seconds, then reload.';
     this.tested = Date.now();
-    if (!this.env.VISITS_BOT_TOKEN) return 'VISITS_BOT_TOKEN is not set yet.';
+    if (!this.env.DATA_BOT_TOKEN) return 'DATA_BOT_TOKEN is not set yet.';
     if (!this.env.TELEGRAM_ADMIN_ID) {
       const r = await this.telegram('getUpdates', { allowed_updates: ['message'] });
-      if (r.status === 401 || r.status === 404) return 'Telegram does not accept this bot token. Check VISITS_BOT_TOKEN.';
+      if (r.status === 401 || r.status === 404) return 'Telegram does not accept this bot token. Check DATA_BOT_TOKEN.';
       if (r.status === 409) return 'This bot is already connected to another service, so it cannot look up your ID here.';
       if (!r.ok) return 'Telegram could not be reached. Reload in a minute.';
       const people = [...new Set((r.data.result ?? []).filter(u => u.message?.chat?.type === 'private').map(u => u.message.chat.id))].slice(-5);
@@ -171,7 +171,7 @@ export class Counter extends DurableObject {
       return 'The bot token works. Your bot just sent you your Telegram ID. Save it in Cloudflare as TELEGRAM_ADMIN_ID.';
     }
     const r = await this.telegram('sendMessage', { chat_id: this.env.TELEGRAM_ADMIN_ID.trim(), text: '✅ Connected. Visitor alerts will arrive here.' });
-    if (r.status === 401 || r.status === 404) return 'Telegram does not accept this bot token. Check VISITS_BOT_TOKEN.';
+    if (r.status === 401 || r.status === 404) return 'Telegram does not accept this bot token. Check DATA_BOT_TOKEN.';
     if (r.status === 400 || r.status === 403) return 'The bot cannot write to you. Press Start in your bot, check TELEGRAM_ADMIN_ID, and reload.';
     if (!r.ok) return 'Telegram could not be reached. Reload in a minute.';
     this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('connected', '1')");
@@ -186,7 +186,7 @@ export class Counter extends DurableObject {
 
   async telegram(method, body) {
     try {
-      const r = await fetch(`${this.env.TELEGRAM_API ?? 'https://api.telegram.org'}/bot${this.env.VISITS_BOT_TOKEN?.trim()}/${method}`, {
+      const r = await fetch(`${this.env.TELEGRAM_API ?? 'https://api.telegram.org'}/bot${this.env.DATA_BOT_TOKEN?.trim()}/${method}`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
