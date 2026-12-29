@@ -7,7 +7,7 @@ keep_vars = true
 # 5 am in Toronto is 9:00 UTC in summer and 10:00 UTC in winter.
 # The code checks the Toronto hour, and the extra runs retry a failed send.
 [triggers]
-crons = ["0,15,30 9,10 * * *"]
+crons = ["0,15,30 9,10 * * *", "45 * * * *"]   # the hourly one checks new city maps
 
 [[durable_objects.bindings]]
 name = "COUNTER"
