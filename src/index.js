@@ -13,6 +13,8 @@ const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus' };
 const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io', 'https://bluejesus.design', 'https://www.bluejesus.design'];
 const CAPE = ['https://bluejesus.design', 'https://www.bluejesus.design', 'https://maps.bluejesus.design', 'https://kinsppl.github.io'];   // where a letter can be signed
 const BOTS = /bot|crawl|spider|slurp|preview|headless|lighthouse|facebookexternalhit|whatsapp|telegram|monitor|curl|wget|python|axios|scrap/i;
+// Visits are not counted where the law wants a yes first: Quebec, the EU and EEA, the UK and Switzerland.
+export const askFirst = cf => cf?.isEUCountry === '1' || ['GB', 'NO', 'IS', 'LI', 'CH'].includes(cf?.country) || (cf?.country === 'CA' && cf?.regionCode === 'QC');
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SUMMARY_HOUR = 5;
 const MAX_ALERTS_PER_MINUTE = 15;
@@ -78,7 +80,7 @@ export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
     if (request.method === 'GET' && pathname === '/v.js') {
-      return new Response(CLIENT, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600', 'cross-origin-resource-policy': 'cross-origin' } });
+      return new Response(askFirst(request.cf) ? '' : CLIENT, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'private, max-age=3600', 'cross-origin-resource-policy': 'cross-origin' } });
     }
     if (request.method === 'GET' && pathname === '/test') {
       return new Response(await env.COUNTER.getByName('main').test(), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
@@ -99,6 +101,7 @@ export default {
     if (request.method !== 'POST' || pathname !== '/hit') return new Response('Not found', { status: 404 });
     if (!ORIGINS.includes(request.headers.get('origin'))) return new Response(null, { status: 403 });
 
+    if (askFirst(request.cf)) return new Response(null, { status: 204 });
     const ua = request.headers.get('user-agent') ?? '';
     if (!ua || BOTS.test(ua)) return new Response(null, { status: 204 });
 
