@@ -9,6 +9,8 @@ It runs on Cloudflare Workers, separate from Kinsmusic.
 - `DATA_BOT_TOKEN`: the token of the analytics bot
 - `TELEGRAM_ADMIN_ID`: your Telegram user ID, the same number Kinsmusic uses
 
+- `RESEND_API_KEY` and `MAIL_FROM`: only for the email copy of a signed letter. Without both, nothing is emailed. `MAIL_REPLY_TO` is optional.
+
 ## The line each page needs, just before `</body>`
 
 Kinsppl: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="kinsppl" defer></script>`
@@ -20,3 +22,4 @@ Blue Jesus: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="blue
 - To stop counting your own browser, open each website once with `#notme` at the end of the address. `#countme` undoes it.
 - A new website address must be added to `ORIGINS` in `src/index.js`.
 - Kept: a random ID per browser (deleted after a year without a visit), and each visit's time, city, country and source (deleted after 90 days). IP addresses are not saved.
+- Letters of intent for the Revival Cape (`POST /letter`) are kept until deleted: name, email, price, signature and time. One per email. `src/letter.js` holds the words and makes the PDF. The cape page has a copy of the same file.

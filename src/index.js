@@ -2,10 +2,12 @@
 // GET  /v.js  the small script both websites load
 // POST /hit   one visit: counted, then sent to Telegram straight away
 // GET  /test  setup check: finds your Telegram ID, then sends one test message
+// POST /letter a signed letter of intent for the Revival Cape: saved, then sent to Telegram as a PDF, and to the signer by email
 // Schedule    the daily summary at 5 am Toronto time
-// Secrets: DATA_BOT_TOKEN, TELEGRAM_ADMIN_ID
+// Secrets: DATA_BOT_TOKEN, TELEGRAM_ADMIN_ID. For emails to signers: RESEND_API_KEY and MAIL_FROM (nothing is emailed without both)
 import { DurableObject } from 'cloudflare:workers';
 import { CLIENT } from './client.js';
+import { PRICES, VERSION, bytes, jpeg, pdf, plain } from './letter.js';
 
 const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Blue Jesus' };
 const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io'];
@@ -14,6 +16,19 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SUMMARY_HOUR = 5;
 const MAX_ALERTS_PER_MINUTE = 15;
 const DAY_MS = 86400000;
+const EMAIL = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]{2,}$/;
+const cors = { 'access-control-allow-origin': 'https://kinsppl.github.io', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST', vary: 'origin' };
+const reply = (body, status) => Response.json(body, { status, headers: { ...cors, 'cache-control': 'no-store' } });
+
+// A signed letter, or null when something is missing or wrong
+export function readLetter(b) {
+  const name = typeof b?.name === 'string' ? b.name.trim().replace(/\s+/g, ' ') : '', email = typeof b?.email === 'string' ? b.email.trim().toLowerCase() : '';
+  const picture = (s, max) => { try { if (typeof s !== 'string' || s.length > max) return false; const j = jpeg(bytes(s)); return !!j && j.w > 9 && j.h > 9 && j.w < 2001 && j.h < 2001 && (j.c === 1 || j.c === 3); } catch { return false; } };
+  if (name.length < 2 || name.length > 80 || /[\u0000-\u001f]/.test(name) || email.length > 254 || !EMAIL.test(email)) return null;
+  if (!Object.hasOwn(PRICES, b.price) || b.version !== VERSION || b.agree !== true || !picture(b.sign, 120000)) return null;
+  if (!plain(name) && !picture(b.nameImage, 60000)) return null;
+  return { name, email, price: Number(b.price), share: b.share === true, sign: b.sign, nameImage: plain(name) ? null : b.nameImage };
+}
 
 const toronto = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
@@ -67,6 +82,17 @@ export default {
     if (request.method === 'GET' && pathname === '/test') {
       return new Response(await env.COUNTER.getByName('main').test(), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }
+    if (pathname === '/letter') {
+      if (request.headers.get('origin') !== cors['access-control-allow-origin']) return new Response(null, { status: 403 });
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      if (request.method !== 'POST') return reply({ error: 'Not allowed' }, 405);
+      const raw = await request.text();
+      if (raw.length > 200000) return reply({ error: 'Too large' }, 413);
+      let letter; try { letter = readLetter(JSON.parse(raw)); } catch { letter = null; }
+      if (!letter) return reply({ error: 'Something is missing' }, 400);
+      const r = await env.COUNTER.getByName('main').letter(letter, request.headers.get('cf-connecting-ip') ?? '');
+      return r ? reply(r, 201) : reply({ error: 'Too many letters' }, 429);
+    }
     if (request.method !== 'POST' || pathname !== '/hit') return new Response('Not found', { status: 404 });
     if (!ORIGINS.includes(request.headers.get('origin'))) return new Response(null, { status: 403 });
 
@@ -87,6 +113,7 @@ export default {
 
   // Runs a few times around 5 am so a failed send is tried again. The counter sends it only once.
   async scheduled(event, env) {
+    await env.COUNTER.getByName('main').sendWaiting();
     if (torontoTime(event.scheduledTime).hour !== SUMMARY_HOUR) return;
     await env.COUNTER.getByName('main').summary(event.scheduledTime);
   },
@@ -101,8 +128,10 @@ export class Counter extends DurableObject {
       CREATE TABLE IF NOT EXISTS visits (day TEXT, site TEXT, id TEXT, at INTEGER, is_new INTEGER, place TEXT, source TEXT);
       CREATE INDEX IF NOT EXISTS visits_day ON visits (day, site);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, at INTEGER, email TEXT UNIQUE, name TEXT, price INTEGER, share INTEGER, sign TEXT, name_image TEXT, version TEXT, sent INTEGER DEFAULT 0);
     `);
     this.recent = [];
+    this.signed = [];
   }
 
   count(day, site) {
@@ -131,6 +160,50 @@ export class Counter extends DurableObject {
       `Page: ${v.page}`,
       `Today: ${plural(c.people, 'visitor')} (${c.fresh} new, ${c.returning} returning)`,
     ].join('\n'));
+  }
+
+  // One letter per email: signing again replaces the older letter.
+  async letter(d, ip) {
+    const at = Date.now();
+    this.signed = this.signed.filter(s => at - s.at < 3600000);
+    if (this.signed.length >= 100 || this.signed.filter(s => s.ip === ip).length >= 5) return null;
+    this.signed.push({ at, ip });
+    const set = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', c = [...crypto.getRandomValues(new Uint8Array(8))].map(n => set[n % set.length]).join(''), id = c.slice(0, 4) + '-' + c.slice(4);
+    this.sql.exec('INSERT OR REPLACE INTO letters (id, at, email, name, price, share, sign, name_image, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, at, d.email, d.name, d.price, d.share ? 1 : 0, d.sign, d.nameImage, VERSION);
+    const file = pdf({ ...d, id, at });
+    await this.tell({ ...d, id }, file);
+    return { id, at, emailed: await this.mail({ ...d, id }, file) };
+  }
+
+  async tell(d, file) {
+    const { n, total } = this.sql.exec('SELECT COUNT(*) n, SUM(price) total FROM letters').one(), form = new FormData();
+    form.set('chat_id', this.env.TELEGRAM_ADMIN_ID?.trim() ?? '');
+    form.set('caption', `✍️ New letter of intent\n\n${d.name}\n${d.email}\nCA$${d.price}\nInvestors may see it: ${d.share ? 'yes' : 'no'}\n\n${plural(n, 'letter')} so far, worth CA$${total.toLocaleString('en-CA')} if everyone buys`);
+    form.set('document', new Blob([file], { type: 'application/pdf' }), `Letter of intent ${d.id}.pdf`);
+    let ok = false;
+    try { ok = (await fetch(`${this.env.TELEGRAM_API ?? 'https://api.telegram.org'}/bot${this.env.DATA_BOT_TOKEN?.trim()}/sendDocument`, { method: 'POST', body: form })).ok; } catch { /* tried again later */ }
+    if (ok) this.sql.exec('UPDATE letters SET sent = 1 WHERE id = ?', d.id); else console.error('Letter saved but not sent to Telegram', d.id);
+  }
+
+  async sendWaiting() {
+    for (const l of this.sql.exec('SELECT * FROM letters WHERE sent = 0 AND version = ? ORDER BY at LIMIT 20', VERSION).toArray()) { const d = { ...l, share: !!l.share, nameImage: l.name_image }; await this.tell(d, pdf(d)); }
+  }
+
+  async mail(d, file) {
+    if (!this.env.RESEND_API_KEY || !this.env.MAIL_FROM) return false;
+    let content = ''; for (let i = 0; i < file.length; i += 0x6000) content += String.fromCharCode(...file.subarray(i, i + 0x6000));
+    try {
+      const r = await fetch(`${this.env.RESEND_API ?? 'https://api.resend.com'}/emails`, {
+        method: 'POST', headers: { authorization: `Bearer ${this.env.RESEND_API_KEY.trim()}`, 'content-type': 'application/json', 'idempotency-key': 'letter-' + d.id },
+        body: JSON.stringify({
+          from: this.env.MAIL_FROM, to: [d.email], ...(this.env.MAIL_REPLY_TO && { reply_to: this.env.MAIL_REPLY_TO }), subject: 'Your letter of intent for the Revival Cape',
+          text: `Thank you for supporting the Revival Cape.\n\nYour signed letter is attached. It is not an order, and you have paid nothing. We will write to you when the final design, price and delivery date are ready.\n\nThe letter says how to cancel. If you did not sign it, please tell us and we will delete it.\n\nBluejesus\nJaywhynot Inc., Toronto, Ontario`,
+          attachments: [{ filename: 'Letter of intent - Revival Cape.pdf', content: btoa(content) }],
+        }),
+      });
+      if (!r.ok) console.error('Email not sent', r.status);
+      return r.ok;
+    } catch { return false; }
   }
 
   async summary(ms) {
