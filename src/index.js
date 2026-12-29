@@ -10,15 +10,16 @@ import { CLIENT } from './client.js';
 import { PRICES, VERSION, bytes, jpeg, pdf, plain } from './letter.js';
 
 const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Blue Jesus' };
-const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io'];
+const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io', 'https://bluejesus.design', 'https://www.bluejesus.design'];
+const CAPE = ['https://bluejesus.design', 'https://www.bluejesus.design', 'https://kinsppl.github.io'];   // where a letter can be signed
 const BOTS = /bot|crawl|spider|slurp|preview|headless|lighthouse|facebookexternalhit|whatsapp|telegram|monitor|curl|wget|python|axios|scrap/i;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SUMMARY_HOUR = 5;
 const MAX_ALERTS_PER_MINUTE = 15;
 const DAY_MS = 86400000;
 const EMAIL = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]{2,}$/;
-const cors = { 'access-control-allow-origin': 'https://kinsppl.github.io', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST', vary: 'origin' };
-const reply = (body, status) => Response.json(body, { status, headers: { ...cors, 'cache-control': 'no-store' } });
+const cors = { 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST', vary: 'origin' };
+
 
 // A signed letter, or null when something is missing or wrong
 export function readLetter(b) {
@@ -83,8 +84,10 @@ export default {
       return new Response(await env.COUNTER.getByName('main').test(), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }
     if (pathname === '/letter') {
-      if (request.headers.get('origin') !== cors['access-control-allow-origin']) return new Response(null, { status: 403 });
-      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      const origin = request.headers.get('origin'), allow = { ...cors, 'access-control-allow-origin': origin };
+      if (!CAPE.includes(origin)) return new Response(null, { status: 403 });
+      const reply = (body, status) => Response.json(body, { status, headers: { ...allow, 'cache-control': 'no-store' } });
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: allow });
       if (request.method !== 'POST') return reply({ error: 'Not allowed' }, 405);
       const raw = await request.text();
       if (raw.length > 200000) return reply({ error: 'Too large' }, 413);
