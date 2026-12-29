@@ -9,9 +9,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { CLIENT } from './client.js';
 import { PRICES, VERSION, bytes, jpeg, pdf, plain } from './letter.js';
 
-const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Blue Jesus' };
+const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus' };
 const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io', 'https://bluejesus.design', 'https://www.bluejesus.design'];
-const CAPE = ['https://bluejesus.design', 'https://www.bluejesus.design', 'https://kinsppl.github.io'];   // where a letter can be signed
+const CAPE = ['https://bluejesus.design', 'https://www.bluejesus.design', 'https://maps.bluejesus.design', 'https://kinsppl.github.io'];   // where a letter can be signed
 const BOTS = /bot|crawl|spider|slurp|preview|headless|lighthouse|facebookexternalhit|whatsapp|telegram|monitor|curl|wget|python|axios|scrap/i;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SUMMARY_HOUR = 5;
