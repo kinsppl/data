@@ -19,8 +19,11 @@ Blue Jesus: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="blue
 
 Bluejesus Map (maps.bluejesus.design): no line. The map has its own small counter in `app.js` of kinsppl/map. It asks `GET /ask` first, then sends `POST /hit` with `site: "map"`, only after the person agreed to its Privacy Policy.
 
+`POST /city` receives a city that someone asked for on the map.
+
 ## Good to know
 
+- Visits from data centers (for example Boardman, Oregon) are programs, so they are not counted. The list is `MACHINES` in `src/index.js`.
 - To stop counting your own browser, open each website once with `#notme` at the end of the address. `#countme` undoes it.
 - Visits from Quebec, the EU and EEA, the UK and Switzerland are not counted, because the law there wants a yes first.
 - The privacy policies of both websites describe what is kept. Change them when this changes.
