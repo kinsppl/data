@@ -3,7 +3,7 @@
 export const VERSION = '1';
 export const PRICES = { 279: 'early bird', 299: 'standard' };
 export const SHIPPING = 30;
-export const CONTACT = '[contact email]';   // the address to write to when someone cancels. Must be filled in before this goes live
+export const CONTACT = 'jaywhyk@gmail.com';   // the address to write to when someone cancels
 export const when = ms => new Date(ms).toLocaleString('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/[\u202f\u00a0]/g, ' ') + ' (Toronto time)';
 export const words = price => [
   ['', 'To Jaywhynot Inc., the company behind Bluejesus, in Toronto, Ontario.'],
