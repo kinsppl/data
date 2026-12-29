@@ -1,6 +1,7 @@
-// Visitor alerts for Kinsppl and Blue Jesus, sent to Telegram.
+// Visitor alerts for Kinsppl, Blue Jesus and Kinsmusic, sent to Telegram.
 // GET  /v.js  the small script both websites load
 // POST /hit   one visit: counted, then sent to Telegram straight away
+// POST /step  one thing a Kinsmusic visitor did. Only counted for the summaries, no message of its own
 // GET  /ask    may this visit be counted? The map asks before it saves or sends anything
 // GET  /test  setup check: finds your Telegram ID, then sends one test message
 // POST /letter a signed letter of intent for the Revival Cape: saved, then sent to Telegram as a PDF, and to the signer by email
@@ -10,8 +11,10 @@ import { DurableObject } from 'cloudflare:workers';
 import { CLIENT } from './client.js';
 import { PRICES, VERSION, bytes, jpeg, pdf, plain } from './letter.js';
 
-const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus', map: 'Bluejesus Map' };
-const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io', 'https://bluejesus.design', 'https://www.bluejesus.design', 'https://maps.bluejesus.design'];
+const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus', map: 'Bluejesus Map', music: 'Kinsmusic' };
+// What people can do on Kinsmusic, in the order the summaries show it. It counts visitors only after they agree to its Privacy Policy.
+const STEPS = { play: 'pressed Play', search: 'searched for a song', request: 'requested a song', voice: 'added a voice message', support: 'opened the payment page to support' };
+const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io', 'https://bluejesus.design', 'https://www.bluejesus.design', 'https://maps.bluejesus.design', 'https://music.kinsppl.com'];
 const CAPE = ['https://bluejesus.design', 'https://www.bluejesus.design', 'https://maps.bluejesus.design', 'https://kinsppl.github.io'];   // where a letter can be signed
 const BOTS = /bot|crawl|spider|slurp|preview|headless|lighthouse|facebookexternalhit|whatsapp|telegram|monitor|curl|wget|python|axios|scrap/i;
 // Visits are not counted where the law wants a yes first: Quebec, the EU and EEA, the UK and Switzerland.
@@ -102,7 +105,7 @@ export default {
       const r = await env.COUNTER.getByName('main').letter(letter, request.headers.get('cf-connecting-ip') ?? '');
       return r ? reply(r, 201) : reply({ error: 'Too many letters' }, 429);
     }
-    if (request.method !== 'POST' || pathname !== '/hit') return new Response('Not found', { status: 404 });
+    if (request.method !== 'POST' || !['/hit', '/step'].includes(pathname)) return new Response('Not found', { status: 404 });
     if (!ORIGINS.includes(request.headers.get('origin'))) return new Response(null, { status: 403 });
 
     if (askFirst(request.cf)) return new Response(null, { status: 204 });
@@ -113,6 +116,12 @@ export default {
     if (raw.length > 1000) return new Response(null, { status: 413 });
     let b; try { b = JSON.parse(raw); } catch { return new Response(null, { status: 400 }); }
     if (!b || !Object.hasOwn(SITES, b.site) || !UUID.test(b.id)) return new Response(null, { status: 400 });
+
+    if (pathname === '/step') {
+      if (b.site !== 'music' || !Object.hasOwn(STEPS, b.step)) return new Response(null, { status: 400 });
+      await env.COUNTER.getByName('main').step(b.site, b.id, b.step);
+      return new Response(null, { status: 204 });
+    }
 
     await env.COUNTER.getByName('main').visit({
       site: b.site, id: b.id, place: place(request.cf), device: device(ua), source: source(b.from),
@@ -138,6 +147,7 @@ export class Counter extends DurableObject {
       CREATE TABLE IF NOT EXISTS visitors (site TEXT, id TEXT, last INTEGER, PRIMARY KEY (site, id));
       CREATE TABLE IF NOT EXISTS visits (day TEXT, site TEXT, id TEXT, at INTEGER, is_new INTEGER, place TEXT, source TEXT);
       CREATE INDEX IF NOT EXISTS visits_day ON visits (day, site);
+      CREATE TABLE IF NOT EXISTS steps (day TEXT, site TEXT, id TEXT, step TEXT, at INTEGER, PRIMARY KEY (day, site, id, step));
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, at INTEGER, email TEXT UNIQUE, name TEXT, price INTEGER, share INTEGER, sign TEXT, name_image TEXT, version TEXT, sent INTEGER DEFAULT 0);
     `);
@@ -148,6 +158,21 @@ export class Counter extends DurableObject {
   count(day, site) {
     const r = this.sql.exec('SELECT COUNT(DISTINCT id) people, COUNT(DISTINCT CASE WHEN is_new = 1 THEN id END) fresh, COUNT(*) visits FROM visits WHERE day = ? AND site = ?', day, site).one();
     return { ...r, returning: r.people - r.fresh };
+  }
+
+  // Once per person, per day and per step. Only for people whose visit was counted.
+  async step(site, id, step) {
+    if (!this.sql.exec('SELECT 1 FROM visitors WHERE site = ? AND id = ?', site, id).toArray().length) return;
+    const now = Date.now();
+    this.sql.exec('INSERT OR IGNORE INTO steps VALUES (?, ?, ?, ?, ?)', torontoTime(now).day, site, id, step, now);
+  }
+
+  // What people did between two days, and how many did none of it. Everyone counts once per line.
+  did(site, a, b) {
+    if (site !== 'music') return [];
+    const n = Object.fromEntries(this.sql.exec('SELECT step, COUNT(DISTINCT id) n FROM steps WHERE site = ? AND day BETWEEN ? AND ? GROUP BY step', site, a, b).toArray().map(r => [r.step, r.n]));
+    const none = this.sql.exec('SELECT COUNT(DISTINCT id) n FROM visits WHERE site = ? AND day BETWEEN ? AND ? AND id NOT IN (SELECT id FROM steps WHERE site = ? AND day BETWEEN ? AND ?)', site, a, b, site, a, b).one().n;
+    return ['What they did:', ...Object.entries(STEPS).map(([k, text]) => `• ${n[k] ?? 0} ${text}`), `• ${none} did none of these`];
   }
 
   async visit(v) {
@@ -228,13 +253,14 @@ export class Counter extends DurableObject {
     const blocks = Object.entries(SITES).map(([site, name]) => {
       const c = this.count(day, site), p = this.count(before, site);
       const lines = [name, `${plural(c.people, 'visitor')} (${p.people} the day before)`];
-      if (c.people) lines.push(`${c.fresh} new, ${c.returning} returning`, plural(c.visits, 'visit'), `From: ${top('source', site)}`, `Places: ${top('place', site)}`);
+      if (c.people) lines.push(`${c.fresh} new, ${c.returning} returning`, plural(c.visits, 'visit'), `From: ${top('source', site)}`, `Places: ${top('place', site)}`, ...this.did(site, day, day));
       return lines.join('\n');
     });
     if (!await this.send(`📊 ${title}\n\n${blocks.join('\n\n')}`)) throw new Error('Summary not sent');
 
     this.sql.exec("INSERT INTO meta VALUES ('summary', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", day);
     this.sql.exec('DELETE FROM visits WHERE at < ?', ms - 90 * DAY_MS);
+    this.sql.exec('DELETE FROM steps WHERE at < ?', ms - 90 * DAY_MS);
     this.sql.exec('DELETE FROM visitors WHERE last < ?', ms - 365 * DAY_MS);
   }
 
@@ -249,7 +275,7 @@ export class Counter extends DurableObject {
     const say = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'long', day: 'numeric', timeZone: 'UTC' });
     const blocks = Object.entries(SITES).map(([site, name]) => {
       const c = span(site, back(7), back(1)), p = span(site, back(14), back(8)), lines = [name, `${plural(c.people, 'visitor')} (${p.people} the week before)`];
-      if (c.people) lines.push(`${c.fresh} new, ${c.people - c.fresh} returning`, plural(c.visits, 'visit'), `From: ${top('source', site)}`, `Places: ${top('place', site)}`);
+      if (c.people) lines.push(`${c.fresh} new, ${c.people - c.fresh} returning`, plural(c.visits, 'visit'), `From: ${top('source', site)}`, `Places: ${top('place', site)}`, ...this.did(site, back(7), back(1)));
       return lines.join('\n');
     });
     const letters = this.sql.exec('SELECT at FROM letters WHERE at > ?', ms - 9 * DAY_MS).toArray().filter(l => { const d = torontoTime(l.at).day; return d >= back(7) && d <= back(1); }).length;
