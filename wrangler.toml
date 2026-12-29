@@ -1,0 +1,21 @@
+name = "data"
+main = "src/index.js"
+compatibility_date = "2026-12-12"
+workers_dev = true
+keep_vars = true
+
+# 5 am in Toronto is 9:00 UTC in summer and 10:00 UTC in winter.
+# The code checks the Toronto hour, and the extra runs retry a failed send.
+[triggers]
+crons = ["0,15,30 9,10 * * *"]
+
+[[durable_objects.bindings]]
+name = "COUNTER"
+class_name = "Counter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Counter"]
+
+[observability]
+enabled = true
