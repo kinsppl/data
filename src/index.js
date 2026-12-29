@@ -359,7 +359,7 @@ export class Counter extends DurableObject {
   async sizeMB() {
     const d = await this.mapList(true); let repo = 0;
     try { const r = await this.github(''); if (r.ok) repo = Math.round((await r.json()).size / 1024); } catch { /* use the site size */ }
-    return Math.max(Number(d.siteMB) || 0, repo);
+    return Math.max(Number(d.siteMB) || 0, Number(d.repoMB) || 0, repo);   // repoMB: GitHub's own number can be days behind
   }
 
   once(k) { if (this.sql.exec('SELECT 1 FROM meta WHERE k = ?', k).toArray().length) return false; this.sql.exec('INSERT INTO meta VALUES (?, ?)', k, String(Date.now())); return true; }

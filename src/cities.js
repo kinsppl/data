@@ -36,8 +36,8 @@ export const say = {
   adding: (s, n) => `📍 New city: ${where(s)}, ${n} visitors so far. Its map is being made now. You'll get a message here when it's live.`,
   nokey: (s, n) => `📍 ${where(s)} is ready for its own map (${n} visitors), but the GitHub key isn't set up yet, so it waits.`,
   error: (s, status) => `⚠️ The map for ${where(s)} couldn't start. GitHub answered ${status}. It will be tried again in an hour.`,
-  live: (s, mb) => `✅ ${where(s)} is on Bluejesus Map: https://maps.bluejesus.design\nThe site is now ${mb} MB of GitHub's 1 GB. About ${cities(roomFor(mb))} fit.`,
+  live: (s, mb) => `✅ ${where(s)} is on Bluejesus Map: https://maps.bluejesus.design\nThe site is now ${mb} MB of GitHub's 1 GB. There's room for about ${cities(roomFor(mb))}.`,
   failed: s => `⚠️ The map for ${where(s)} didn't finish. See what went wrong: https://github.com/kinsppl/maps/actions`,
-  warn: mb => `⚠️ Bluejesus Map is at ${mb} MB of GitHub's 1 GB limit. About ${cities(roomFor(mb))} fit. Time to plan the move of the city maps to Cloudflare R2, so the map can keep growing.`,
+  warn: mb => `⚠️ Bluejesus Map is at ${mb} MB of GitHub's 1 GB limit. There's room for about ${cities(roomFor(mb))}. Time to plan the move of the city maps to Cloudflare R2, so the map can keep growing.`,
   stop: mb => `⛔ Bluejesus Map is at ${mb} MB, close to GitHub's 1 GB limit, so new cities are on hold. Moving the city maps to Cloudflare R2 makes room. Cities that come in meanwhile are kept in a list.`,
 };
