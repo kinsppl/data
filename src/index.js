@@ -1,6 +1,7 @@
 // Visitor alerts for Kinsppl and Blue Jesus, sent to Telegram.
 // GET  /v.js  the small script both websites load
 // POST /hit   one visit: counted, then sent to Telegram straight away
+// GET  /ask    may this visit be counted? The map asks before it saves or sends anything
 // GET  /test  setup check: finds your Telegram ID, then sends one test message
 // POST /letter a signed letter of intent for the Revival Cape: saved, then sent to Telegram as a PDF, and to the signer by email
 // Schedule    the daily summary at 5 am Toronto time, and on Mondays the summary of the week before
@@ -9,8 +10,8 @@ import { DurableObject } from 'cloudflare:workers';
 import { CLIENT } from './client.js';
 import { PRICES, VERSION, bytes, jpeg, pdf, plain } from './letter.js';
 
-const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus' };
-const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io', 'https://bluejesus.design', 'https://www.bluejesus.design'];
+const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus', map: 'Bluejesus Map' };
+const ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io', 'https://bluejesus.design', 'https://www.bluejesus.design', 'https://maps.bluejesus.design'];
 const CAPE = ['https://bluejesus.design', 'https://www.bluejesus.design', 'https://maps.bluejesus.design', 'https://kinsppl.github.io'];   // where a letter can be signed
 const BOTS = /bot|crawl|spider|slurp|preview|headless|lighthouse|facebookexternalhit|whatsapp|telegram|monitor|curl|wget|python|axios|scrap/i;
 // Visits are not counted where the law wants a yes first: Quebec, the EU and EEA, the UK and Switzerland.
@@ -81,6 +82,9 @@ export default {
     const { pathname } = new URL(request.url);
     if (request.method === 'GET' && pathname === '/v.js') {
       return new Response(askFirst(request.cf) ? '' : CLIENT, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'private, max-age=3600', 'cross-origin-resource-policy': 'cross-origin' } });
+    }
+    if (request.method === 'GET' && pathname === '/ask') {
+      return new Response(askFirst(request.cf) ? 'no' : 'ok', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*' } });
     }
     if (request.method === 'GET' && pathname === '/test') {
       return new Response(await env.COUNTER.getByName('main').test(), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
