@@ -13,9 +13,17 @@ crons = ["0,15,30 9,10 * * *", "45 * * * *"]   # the hourly one checks new city 
 name = "COUNTER"
 class_name = "Counter"
 
+[[durable_objects.bindings]]
+name = "CHAT"
+class_name = "Chat"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Counter"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Chat"]
 
 [observability]
 enabled = true

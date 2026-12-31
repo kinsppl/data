@@ -6,6 +6,7 @@
 // GET  /test  setup check: finds your Telegram ID, then sends one test message
 // POST /city  someone asks for a new city on the map: counted, then sent to Telegram
 // POST /letter a signed letter of intent for the Revival Cape: saved, then sent to Telegram as a PDF, and to the signer by email
+// POST /chat, /telegram  messages between kinsppl.com and Jaywhy's Telegram (src/chat.js)
 // Schedule    the daily summary at 5 am Toronto time, and on Mondays the summary of the week before
 // Secrets: DATA_BOT_TOKEN, TELEGRAM_ADMIN_ID. For emails to signers: RESEND_API_KEY and MAIL_FROM (nothing is emailed without both)
 // New cities for the map (src/cities.js): MAPS_GITHUB_TOKEN starts the build in kinsppl/maps. Without it you only get the message.
@@ -13,6 +14,8 @@ import { DurableObject } from 'cloudflare:workers';
 import { CLIENT } from './client.js';
 import { PRICES, VERSION, bytes, jpeg, pdf, plain } from './letter.js';
 import * as NC from './cities.js';
+import { Chat, chat, telegram } from './chat.js';
+export { Chat };
 
 const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus', map: 'Bluejesus Map', music: 'Kinsmusic' };
 // What people can do on Kinsmusic, in the order the summaries show it. It counts visitors only after they agree to its Privacy Policy.
@@ -90,6 +93,8 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === '/chat') return chat(request, env);
+    if (pathname === '/telegram') return telegram(request, env);
     if (request.method === 'GET' && pathname === '/v.js') {
       return new Response(askFirst(request.cf) ? '' : CLIENT, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'private, max-age=3600', 'cross-origin-resource-policy': 'cross-origin' } });
     }
@@ -148,6 +153,7 @@ export default {
 
   // Runs a few times around 5 am so a failed send is tried again. The counter sends it only once.
   async scheduled(event, env) {
+    try { await env.CHAT.getByName('main').round(); } catch (e) { console.error('Chat round failed', e); }
     await env.COUNTER.getByName('main').sendWaiting();
     await env.COUNTER.getByName('main').cityRound();
     if (torontoTime(event.scheduledTime).hour !== SUMMARY_HOUR) return;
