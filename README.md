@@ -13,6 +13,16 @@ It runs on Cloudflare Workers, separate from Kinsmusic.
 
 - `MAPS_GITHUB_TOKEN`: lets the bot start the **Add a city** workflow in kinsppl/maps. A fine-grained GitHub token for that one repository, with Actions set to Read and write. Without it, you still get the message that a city is ready, and nothing is built.
 
+## Messages from kinsppl.com
+
+Someone writes to Jaywhy on kinsppl.com. It arrives in Telegram, from the same bot as the visitor alerts. Swipe left on the message to answer, and the answer shows on the website. A 👍 on your answer means it got there.
+
+- The bot connects itself to `/telegram` within an hour of the first deploy, or with the first message. Nothing to set up.
+- Answer with `/stop` to stop a person from writing, `/allow` to undo it.
+- 3 messages before the first answer. Phone numbers, emails and links are blocked on both sides.
+- Kept: the name they gave, the messages and their times, until a year after the last message or until the person deletes their account. Messages already in Telegram stay there until you delete them.
+- Optional secret `CHAT_BOT_TOKEN`: a second bot, so messages come in a chat of their own. Press Start in it first.
+
 ## New cities on Bluejesus Map
 
 When 3 different people from a US or Canadian city that has no map open the map, the bot starts that city's map and tells you in Telegram. Every hour it checks: a finished city gets a ✅ message, a build that takes over 3 hours gets a ⚠️ message, and the next waiting city starts. One city is built at a time.
