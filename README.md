@@ -23,6 +23,18 @@ Someone writes to Jaywhy on kinsppl.com. It arrives in Telegram, from the same b
 - Kept: the name they gave, the messages and their times, until a year after the last message or until the person deletes their account. Messages already in Telegram stay there until you delete them.
 - Optional secret `CHAT_BOT_TOKEN`: a second bot, so messages come in a chat of their own. Press Start in it first.
 
+## Booking requests from kinsppl.com
+
+A request arrives in the same chat, with **Accept** and **Decline**. For a plan someone made up, answer the message with your price, for example `60`. The answer shows on the website.
+
+- When you accept, the message shows your PIN and theirs. The guest types yours to start.
+- **I can't make it** cancels a confirmed plan. Decline and cancel ask once more before they do it.
+- Two people can't get the same time. A confirmed plan closes that time for everyone.
+- No answer in 24 hours ends the request. All times are Toronto time.
+- Payments are not open yet. The price is shown and nothing is charged.
+- The rules and words are in `src/bookings.js`. The price of A Curious Afternoon is there and in `my.js` of kinsppl/home. Change both.
+- Kept like the messages: until a year after the last contact, or until the person deletes them.
+
 ## New cities on Bluejesus Map
 
 When 3 different people from a US or Canadian city that has no map open the map, the bot starts that city's map and tells you in Telegram. Every hour it checks: a finished city gets a ✅ message, a build that takes over 3 hours gets a ⚠️ message, and the next waiting city starts. One city is built at a time.

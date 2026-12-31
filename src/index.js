@@ -6,7 +6,7 @@
 // GET  /test  setup check: finds your Telegram ID, then sends one test message
 // POST /city  someone asks for a new city on the map: counted, then sent to Telegram
 // POST /letter a signed letter of intent for the Revival Cape: saved, then sent to Telegram as a PDF, and to the signer by email
-// POST /chat, /telegram  messages between kinsppl.com and Jaywhy's Telegram (src/chat.js)
+// POST /chat, /telegram  messages and bookings between kinsppl.com and Jaywhy's Telegram (src/chat.js)
 // Schedule    the daily summary at 5 am Toronto time, and on Mondays the summary of the week before
 // Secrets: DATA_BOT_TOKEN, TELEGRAM_ADMIN_ID. For emails to signers: RESEND_API_KEY and MAIL_FROM (nothing is emailed without both)
 // New cities for the map (src/cities.js): MAPS_GITHUB_TOKEN starts the build in kinsppl/maps. Without it you only get the message.
