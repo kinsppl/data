@@ -300,6 +300,7 @@ export class Chat extends DurableObject {
 
   /** Sends what has not reached Telegram yet, in order. If Telegram is down, it is tried again every minute. */
   async pass() {
+    await this.connect();   // before anything with buttons goes out, so a tap always finds its way back
     if (this.busy) { this.more = true; return; }
     this.busy = true;
     try {
