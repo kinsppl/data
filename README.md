@@ -48,9 +48,9 @@ When 3 different people from a US or Canadian city that has no map open the map,
 
 ## The line each page needs, just before `</body>`
 
-Kinsppl: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="kinsppl" defer></script>`
+Kinsppl: `<script src="https://jaywhynot-server.kinsppl.workers.dev/v.js" data-site="kinsppl" defer></script>`
 
-Blue Jesus: `<script src="https://data.kinsppl.workers.dev/v.js" data-site="bluejesus" defer></script>`
+Blue Jesus: `<script src="https://jaywhynot-server.kinsppl.workers.dev/v.js" data-site="bluejesus" defer></script>`
 
 Bluejesus Map (maps.bluejesus.design): no line. The map has its own small counter in `app.js` of kinsppl/map. It asks `GET /ask` first, then sends `POST /hit` with `site: "map"`, only after the person agreed to its Privacy Policy.
 
