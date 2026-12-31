@@ -94,7 +94,8 @@ export class Chat extends DurableObject {
         this.more = false;
         for (const m of this.sql.exec('SELECT m.n, m.chat, m.text, c.name FROM messages m JOIN chats c ON c.id = m.chat WHERE m.sent = 0 ORDER BY m.n LIMIT 20').toArray()) {
           const first = this.sql.exec('SELECT MIN(n) n FROM messages WHERE chat = ?', m.chat).one().n === m.n;
-          const r = await this.call('sendMessage', { chat_id: this.admin(), text: `💬 ${m.name} · ${m.chat.slice(0, 4).toUpperCase()}\n\n${m.text}${first ? '\n\n↩️ Swipe left on this message to answer. Your answer shows on kinsppl.com. To stop this person, answer with /stop' : ''}`, link_preview_options: { is_disabled: true } });
+          const title = '📩 New message on Kinsppl';   // bold, so it stands out from the visitor alerts
+          const r = await this.call('sendMessage', { chat_id: this.admin(), text: `${title}\nFrom: ${m.name} (${m.chat.slice(0, 4).toUpperCase()})\n\n${m.text}\n\n↩️ Swipe left on this message to answer.${first ? ' Your answer shows on kinsppl.com. To stop this person, answer with /stop' : ''}`, entities: [{ type: 'bold', offset: 0, length: title.length }], link_preview_options: { is_disabled: true } });
           if (!r.ok) { console.error('Message saved but not sent to Telegram', r.status); await this.ctx.storage.setAlarm(Date.now() + 60000); return; }
           this.sql.exec('UPDATE messages SET sent = 1 WHERE n = ?', m.n);
           this.sql.exec('INSERT OR REPLACE INTO shown VALUES (?, ?)', r.data.result.message_id, m.chat);
