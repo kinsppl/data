@@ -31,7 +31,10 @@ A request arrives in the same chat, with **Accept** and **Decline**. For a plan 
 - **I can't make it** cancels a confirmed plan. Decline and cancel ask once more before they do it.
 - Two people can't get the same time. A confirmed plan closes that time for everyone.
 - No answer in 24 hours ends the request. All times are Toronto time.
-- Payments are not open yet. The price is shown and nothing is charged.
+- Payments: off until the secret `STRIPE_KEY` is set in Cloudflare. A test key (`sk_test_`) turns on test mode, a live key takes real money. No webhook is needed. The bot says in Telegram when the key works.
+  - Asking holds the card, accepting charges it. No, no answer, or a cancelled request ends the hold.
+  - Cancelled by the guest 24 hours or more before, or by you at any time: full refund. Later: you keep it, and **Give the money back** refunds it anyway.
+  - The card is charged when you accept, not after the meeting, because a hold ends after about 7 days. `src/stripe.js` talks to Stripe.
 - The rules and words are in `src/bookings.js`. The price of A Curious Afternoon is there and in `my.js` of kinsppl/home. Change both.
 - Kept like the messages: until a year after the last contact, or until the person deletes them.
 
