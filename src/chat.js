@@ -293,7 +293,9 @@ export class Chat extends DurableObject {
   }
   /** Money first, then the messages about it. Runs again in a minute while something is left. */
   async work() {
-    if (PAY.mode(this.env)) { if (this.moving) this.moreMoney = true; else { this.moving = true; try { do { this.moreMoney = false; await this.look(); await this.back(); } while (this.moreMoney); } finally { this.moving = false; } } }
+    if (PAY.mode(this.env)) {
+      if (this.moving) { this.moreMoney = true; return; }   // the one that is running also sends the messages, when the money is where it says
+      { this.moving = true; try { do { this.moreMoney = false; await this.look(); await this.back(); } while (this.moreMoney); } finally { this.moving = false; } } }
     await this.pass();
     if (this.sql.exec('SELECT (SELECT COUNT(*) FROM sessions) + (SELECT COUNT(*) FROM returns) n').one().n) this.soon(60000);
   }
