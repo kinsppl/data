@@ -7,7 +7,7 @@ import * as BK from './bookings.js';
 import * as PAY from './stripe.js';
 
 export const CHAT_ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io'];
-const HOOK = 'https://kinsppl-server.kinsppl.workers.dev/telegram', HOOK_OLD = 'https://data.kinsppl.workers.dev/telegram';
+const HOOK = 'https://jaywhynot-server.kinsppl.workers.dev/telegram', HOOK_OLD = 'https://data.kinsppl.workers.dev/telegram';
 const FREE = 3;               // messages before the first answer
 const MAX = 500;              // letters in one message
 const HOUR = 3600000, YEAR = 365 * 86400000;
@@ -362,7 +362,7 @@ export class Chat extends DurableObject {
   async connect() {
     if (!token(this.env) || !this.admin()) return;
     const key = await secret(this.env), url = this.env.HOOK_URL ?? HOOK;
-    if (this.sql.exec("SELECT v FROM meta WHERE k = 'hook'").toArray()[0]?.v === key + ':3') return;   // :2 since the booking buttons, :3 since the name kinsppl-server
+    if (this.sql.exec("SELECT v FROM meta WHERE k = 'hook'").toArray()[0]?.v === key + ':3') return;   // :2 since the booking buttons, :3 since the name jaywhynot-server
     const now = await this.call('getWebhookInfo', {});
     if (!now.ok) return;
     if (now.data.result?.url && ![url, HOOK_OLD].includes(now.data.result.url)) return console.error('This bot already brings its messages to another service');
