@@ -11,7 +11,7 @@ It runs on Cloudflare Workers, separate from Kinsmusic.
 
 - `RESEND_API_KEY` and `MAIL_FROM`: only for the email copy of a signed letter. Without both, nothing is emailed. `MAIL_REPLY_TO` is optional.
 
-- `TURNSTILE_SECRET`: stops robots on letters, messages and bookings (`src/person.js`). It is the secret key of the Turnstile widget that the websites use. Add `kinsppl.com` and `bluejesus.design` to that widget, and update the websites, before you set it. Without it, nothing is checked.
+- `TURNSTILE_SECRET`: stops robots on letters, messages, bookings and Kinsperson applications (`src/person.js`). It is the secret key of the Turnstile widget that the websites use. Add `kinsppl.com` and `bluejesus.design` to that widget, and update the websites, before you set it. Without it, nothing is checked.
 
 - `MAPS_GITHUB_TOKEN`: lets the bot start the **Add a city** workflow in kinsppl/maps. A fine-grained GitHub token for that one repository, with Actions set to Read and write. Without it, you still get the message that a city is ready, and nothing is built.
 

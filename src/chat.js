@@ -162,8 +162,9 @@ export class Chat extends DurableObject {
     await note(text, text && !text.startsWith('Done')); await this.work(); await this.redraw(this.get(id));
   }
 
-  /** True when a robot could be sending this. Asked for every booking, and for messages until Jaywhy has answered. What already arrived is not asked again. */
+  /** True when a robot could be sending this. Asked for every booking and every application to become a Kinsperson, and for messages until Jaywhy has answered. What already arrived is not asked again. */
   async unchecked(b) {
+    if (b.do === 'host') return !await person(this.env, b.more?.pass);
     if (!['send', 'book'].includes(b.do) || !CID.test(b.cid)) return false;   // a wrong cid is refused further on
     if (b.do === 'book' ? this.get((await sha(b.id + b.cid)).slice(0, 20)) : this.left(b.id) === null || this.sql.exec('SELECT 1 FROM messages WHERE chat = ? AND ref = ?', b.id, b.cid).toArray().length) return false;
     return !await person(this.env, b.more?.pass);
