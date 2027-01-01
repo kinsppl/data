@@ -1,10 +1,11 @@
 // Messages and bookings between a visitor of kinsppl.com and Jaywhy. The visitor uses the website, Jaywhy answers in Telegram.
-// POST /chat      the website: send, book, act (on a booking), busy, read, block, unblock or delete
+// POST /chat      the website: send, book, act (on a booking), host (apply to be a Kinsperson), busy, read, block, unblock or delete
 // POST /telegram  Telegram: Jaywhy's answers. Only his Telegram account, and only with the secret made below.
 // A chat belongs to whoever has its key. The key stays in the visitor's browser; here only its hash is kept.
 import { DurableObject } from 'cloudflare:workers';
 import * as BK from './bookings.js';
 import * as PAY from './stripe.js';
+import * as HOST from './hosts.js';
 
 export const CHAT_ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io'];
 const HOOK = 'https://jaywhynot-server.kinsppl.workers.dev/telegram', HOOK_OLD = 'https://data.kinsppl.workers.dev/telegram';
@@ -26,7 +27,7 @@ export async function chat(request, env) {
   const raw = await request.text(); let b = null;
   try { if (raw.length < 12000) b = JSON.parse(raw); } catch { /* not ours */ }
   if (!b || !KEY.test(b.key)) return Response.json({ error: 'bad' }, { status: 400, headers: allow });
-  const r = await env.CHAT.getByName('main').web({ do: b.do, id: await sha(b.key), name: b.name, text: b.text, cid: b.cid, after: b.after, booking: b.booking, bid: b.id, act: b.act, more: b.more, site: origin }, request.headers.get('cf-connecting-ip') ?? '');
+  const r = await env.CHAT.getByName('main').web({ do: b.do, id: await sha(b.key), name: b.name, text: b.text, cid: b.cid, after: b.after, booking: b.booking, host: b.host, bid: b.id, act: b.act, more: b.more, site: origin }, request.headers.get('cf-connecting-ip') ?? '');
   return Response.json(r.body, { status: r.status, headers: allow });
 }
 
@@ -55,6 +56,7 @@ export class Chat extends DurableObject {
       CREATE TABLE IF NOT EXISTS outbox (n INTEGER PRIMARY KEY AUTOINCREMENT, booking TEXT, kind TEXT);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, booking TEXT, cents INTEGER, url TEXT, at INTEGER);
       CREATE TABLE IF NOT EXISTS returns (pi TEXT PRIMARY KEY, booking TEXT, at INTEGER);
+      CREATE TABLE IF NOT EXISTS hosts (chat TEXT PRIMARY KEY, data TEXT, at INTEGER, sent INTEGER DEFAULT 0, again INTEGER DEFAULT 0);
     `);
     this.recent = [];
     this.tries = [];
@@ -168,7 +170,7 @@ export class Chat extends DurableObject {
       const list = this.sql.exec('SELECT id FROM bookings WHERE chat = ?', b.id).toArray().map(x => this.get(x.id));
       if (list.some(x => BK.OPEN.includes(x.data.status))) return no('open', 409);
       this.sql.exec('DELETE FROM outbox WHERE booking IN (SELECT id FROM bookings WHERE chat = ?)', b.id); this.sql.exec('DELETE FROM bookings WHERE chat = ?', b.id);
-      for (const [t, k] of [['messages', 'chat'], ['shown', 'chat'], ['chats', 'id']]) this.sql.exec(`DELETE FROM ${t} WHERE ${k} = ?`, b.id); return ok({});
+      for (const [t, k] of [['messages', 'chat'], ['shown', 'chat'], ['hosts', 'chat'], ['chats', 'id']]) this.sql.exec(`DELETE FROM ${t} WHERE ${k} = ?`, b.id); return ok({});
     }
     if ((b.do === 'block' || b.do === 'unblock') && this.sql.exec('SELECT id FROM bookings WHERE chat = ?', b.id).toArray().some(x => this.locks.has(x.id))) return no('moment', 409);
     if (b.do === 'block' || b.do === 'unblock') { this.sql.exec('UPDATE chats SET blocked = ? WHERE id = ?', b.do === 'block' ? 1 : 0, b.id);
@@ -183,6 +185,7 @@ export class Chat extends DurableObject {
       await this.connect(); await this.work(); return ok(this.view(b.id));
     }
     if (b.do === 'book') return this.book(b, c, ip);
+    if (b.do === 'host') return this.apply(b, c, ip);
     if (b.do !== 'send') return no('bad');
 
     const text = clean(b.text), name = clean(b.name).replace(/\s+/g, ' ').slice(0, 60);
@@ -226,6 +229,24 @@ export class Chat extends DurableObject {
     this.tell(id, 'new');
     await this.connect(); await this.pass();
     return { status: 200, body: { id, ...this.view(b.id) } };
+  }
+
+  /** Someone applies to be a Kinsperson, or changes what they sent. Saved first, so it is never lost when Telegram is down. */
+  async apply(b, c, ip) {
+    const now = Date.now(), no = (error, status = 400) => ({ status, body: { error } }), name = clean(b.name).replace(/\s+/g, ' ').slice(0, 60);
+    if (!name || contact(name)) return no('bad');
+    if (c?.stopped || c?.blocked) return no('stopped', 403);
+    const d = HOST.read(b.host, clean, contact); if (typeof d === 'string') return no(d);
+    const data = JSON.stringify(d), had = this.sql.exec('SELECT data, sent FROM hosts WHERE chat = ?', b.id).toArray()[0];
+    if (had?.data !== data || c?.name !== name) {   // the same application, sent twice, is one message
+      this.recent = this.recent.filter(r => now - r.at < HOUR);
+      if (this.recent.filter(r => r.host).length >= 60 || this.recent.filter(r => r.host && r.ip === ip).length >= 8) return no('slow', 429);
+      this.recent.push({ at: now, ip, host: true });
+      this.sql.exec('INSERT INTO chats (id, name, at, last) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, last = excluded.last', b.id, name, now, now);
+      this.sql.exec('INSERT INTO hosts (chat, data, at) VALUES (?, ?, ?) ON CONFLICT (chat) DO UPDATE SET data = excluded.data, again = MAX(again, sent), sent = 0', b.id, data, now);
+    }
+    await this.connect(); await this.pass();
+    return { status: 200, body: {} };
   }
 
   /* ----------------------------------- money ----------------------------------- */
@@ -314,6 +335,12 @@ export class Chat extends DurableObject {
           this.sql.exec('UPDATE messages SET sent = 1 WHERE n = ?', m.n);
           this.sql.exec('INSERT OR REPLACE INTO shown VALUES (?, ?)', r.data.result.message_id, m.chat);
         }
+        for (const a of this.sql.exec('SELECT * FROM hosts WHERE sent = 0 ORDER BY at LIMIT 20').toArray()) {
+          const r = await this.call('sendMessage', { chat_id: this.admin(), ...HOST.card(JSON.parse(a.data), this.who(a.chat), a.again, this.sql.exec('SELECT COUNT(*) n FROM hosts').one().n) });
+          if (!r.ok) { console.error('Application saved but not sent to Telegram', r.status); this.soon(60000); return; }
+          this.sql.exec('UPDATE hosts SET sent = 1 WHERE chat = ? AND data = ?', a.chat, a.data);
+          this.sql.exec('INSERT OR REPLACE INTO shown VALUES (?, ?)', r.data.result.message_id, a.chat);
+        }
         for (const o of this.sql.exec('SELECT * FROM outbox ORDER BY n LIMIT 20').toArray()) {
           const b = this.get(o.booking);
           if (b) {
@@ -378,7 +405,7 @@ export class Chat extends DurableObject {
     await this.work();
     const old = Date.now() - YEAR;
     this.sql.exec('DELETE FROM bookings WHERE chat IN (SELECT id FROM chats WHERE last < ?)', old);
-    for (const [t, k] of [['messages', 'chat'], ['shown', 'chat'], ['chats', 'id']]) this.sql.exec(`DELETE FROM ${t} WHERE ${k} IN (SELECT id FROM chats WHERE last < ?)`, old);
+    for (const [t, k] of [['messages', 'chat'], ['shown', 'chat'], ['hosts', 'chat'], ['chats', 'id']]) this.sql.exec(`DELETE FROM ${t} WHERE ${k} IN (SELECT id FROM chats WHERE last < ?)`, old);
   }
 
   admin() { return this.env.TELEGRAM_ADMIN_ID?.trim() ?? ''; }
