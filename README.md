@@ -40,6 +40,15 @@ A request arrives in the same chat, with **Accept** and **Decline**. For a plan 
 - The rules and words are in `src/bookings.js`. The price of A Curious Afternoon is there and in `my.js` of kinsppl/home. Change both.
 - Kept like the messages: until a year after the last contact, or until the person deletes them.
 
+## Kinsperson applications from kinsppl.com
+
+Someone finishes the 6 steps of Become a Kinsperson. It arrives in the same Telegram chat: name, mobile number and what they wrote. Photos stay on their phone, you see them on the video call.
+
+- Swipe left on it to answer. The answer shows in their messages on kinsppl.com.
+- When they change something, you get it again, marked as changed.
+- Each message says how many people have applied so far.
+- Kept like the messages: until a year after the last contact, or until the person deletes them. The rules and words are in `src/hosts.js`.
+
 ## New cities on Bluejesus Map
 
 When 3 different people from a US or Canadian city that has no map open the map, the bot starts that city's map and tells you in Telegram. Every hour it checks: a finished city gets a ✅ message, a build that takes over 3 hours gets a ⚠️ message, and the next waiting city starts. One city is built at a time.
