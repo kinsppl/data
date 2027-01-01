@@ -11,6 +11,8 @@ It runs on Cloudflare Workers, separate from Kinsmusic.
 
 - `RESEND_API_KEY` and `MAIL_FROM`: only for the email copy of a signed letter. Without both, nothing is emailed. `MAIL_REPLY_TO` is optional.
 
+- `TURNSTILE_SECRET`: stops robots on letters, messages and bookings (`src/person.js`). It is the secret key of the Turnstile widget that the websites use. Add `kinsppl.com` and `bluejesus.design` to that widget, and update the websites, before you set it. Without it, nothing is checked.
+
 - `MAPS_GITHUB_TOKEN`: lets the bot start the **Add a city** workflow in kinsppl/maps. A fine-grained GitHub token for that one repository, with Actions set to Read and write. Without it, you still get the message that a city is ready, and nothing is built.
 
 ## Messages from kinsppl.com
@@ -61,9 +63,10 @@ Kinsmusic: no line. The site loads `v.js` itself, only after the person taps Agr
 ## Good to know
 
 - Visits from data centers (for example Boardman, Oregon) are programs, so they are not counted. The list is `MACHINES` in `src/index.js`.
+- One connection can add 30 new visitors and 120 visits an hour. More than that is not counted. The address is only in memory, for an hour at most.
 - To stop counting your own browser, open each website once with `#notme` at the end of the address. `#countme` undoes it.
 - Visits from Quebec, the EU and EEA, the UK and Switzerland are not counted, because the law there wants a yes first.
 - The privacy policies of both websites describe what is kept. Change them when this changes.
 - A new website address must be added to `ORIGINS` in `src/index.js`.
 - Kept: a random ID per browser (deleted after a year without a visit), and each visit's time, city, country and source, and the Kinsmusic steps (deleted after 90 days). IP addresses are not saved.
-- Letters of intent for the Revival Cape (`POST /letter`) are kept until deleted: name, email, price, signature and time. One per email. `src/letter.js` holds the words and makes the PDF. The cape page has a copy of the same file.
+- Letters of intent for the Revival Cape (`POST /letter`) are kept until deleted: name, email, price, signature and time. One per email, and the first one stays: to change a letter, the person writes to you. `src/letter.js` holds the words and makes the PDF. The cape page has a copy of the same file.
