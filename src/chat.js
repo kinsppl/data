@@ -3,6 +3,7 @@
 // POST /telegram  Telegram: Jaywhy's answers. Only his Telegram account, and only with the secret made below.
 // A chat belongs to whoever has its key. The key stays in the visitor's browser; here only its hash is kept.
 import { DurableObject } from 'cloudflare:workers';
+import { person } from './person.js';
 import * as BK from './bookings.js';
 import * as PAY from './stripe.js';
 
@@ -159,8 +160,15 @@ export class Chat extends DurableObject {
     await note(text, text && !text.startsWith('Done')); await this.work(); await this.redraw(this.get(id));
   }
 
+  /** True when a robot could be sending this. Asked for every booking, and for messages until Jaywhy has answered. What already arrived is not asked again. */
+  async unchecked(b) {
+    if (!['send', 'book'].includes(b.do) || !CID.test(b.cid)) return false;   // a wrong cid is refused further on
+    if (b.do === 'book' ? this.get((await sha(b.id + b.cid)).slice(0, 20)) : this.left(b.id) === null || this.sql.exec('SELECT 1 FROM messages WHERE chat = ? AND ref = ?', b.id, b.cid).toArray().length) return false;
+    return !await person(this.env, b.more?.pass);
+  }
   async web(b, ip) {
     const ok = body => ({ status: 200, body }), no = (error, status = 400) => ({ status, body: { error } });
+    if (await this.unchecked(b)) return no('robot', 403);
     const c = this.row(b.id), now = Date.now();
     if (b.do === 'read') return ok(this.view(b.id, Number.isSafeInteger(b.after) && b.after > 0 ? b.after : 0));
     if (b.do === 'busy') { await this.hello(); return ok({ busy: this.busyTimes(), pay: PAY.mode(this.env) }); }

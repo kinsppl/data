@@ -15,6 +15,7 @@ import { CLIENT } from './client.js';
 import { PRICES, VERSION, bytes, jpeg, pdf, plain } from './letter.js';
 import * as NC from './cities.js';
 import { Chat, chat, telegram } from './chat.js';
+import { Gate, person } from './person.js';
 export { Chat };
 
 const SITES = { kinsppl: 'Kinsppl', bluejesus: 'Bluejesus', map: 'Bluejesus Map', music: 'Kinsmusic' };
@@ -121,9 +122,11 @@ export default {
       if (request.method !== 'POST') return reply({ error: 'Not allowed' }, 405);
       const raw = await request.text();
       if (raw.length > 200000) return reply({ error: 'Too large' }, 413);
-      let letter; try { letter = readLetter(JSON.parse(raw)); } catch { letter = null; }
+      let b, letter; try { b = JSON.parse(raw); letter = readLetter(b); } catch { letter = null; }
       if (!letter) return reply({ error: 'Something is missing' }, 400);
+      if (!await person(env, b.pass)) return reply({ error: 'Not checked' }, 403);
       const r = await env.COUNTER.getByName('main').letter(letter, request.headers.get('cf-connecting-ip') ?? '');
+      if (r?.taken) return reply({ error: 'Already signed' }, 409);
       return r ? reply(r, 201) : reply({ error: 'Too many letters' }, 429);
     }
     if (request.method !== 'POST' || !['/hit', '/step'].includes(pathname)) return new Response('Not found', { status: 404 });
@@ -147,7 +150,7 @@ export default {
     await env.COUNTER.getByName('main').visit({
       site: b.site, id: b.id, place: place(request.cf), device: device(ua), source: source(b.from),
       page: /^[\w.-]{1,60}$/.test(b.page ?? '') ? b.page : 'home', spot: b.site === 'map' ? NC.spot(request.cf) : null,
-    });
+    }, request.headers.get('cf-connecting-ip') ?? '');
     return new Response(null, { status: 204 });
   },
 
@@ -179,6 +182,7 @@ export class Counter extends DurableObject {
     this.recent = [];
     this.signed = [];
     this.asked = [];
+    this.gate = new Gate();   // in memory only, for an hour at most
   }
 
   count(day, site) {
@@ -201,9 +205,10 @@ export class Counter extends DurableObject {
     return ['What they did:', ...Object.entries(STEPS).map(([k, text]) => `• ${n[k] ?? 0} ${text}`), `• ${none} did none of these`];
   }
 
-  async visit(v) {
+  async visit(v, ip) {
     const now = Date.now(), { day } = torontoTime(now);
     const isNew = this.sql.exec('SELECT 1 FROM visitors WHERE site = ? AND id = ?', v.site, v.id).toArray().length === 0;
+    if (!this.gate.let(ip, isNew, now)) return;   // one connection pretending to be many people
     this.sql.exec('INSERT INTO visitors VALUES (?, ?, ?) ON CONFLICT (site, id) DO UPDATE SET last = excluded.last', v.site, v.id, now);
     this.sql.exec('INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?)', day, v.site, v.id, now, isNew ? 1 : 0, v.place, v.source);
     if (v.spot) try { await this.newCity(v.spot, v.place); } catch (e) { console.error('New city check failed', e); }
@@ -236,14 +241,17 @@ export class Counter extends DurableObject {
     return this.send(`🏙 City wanted: ${name}\nAsked for ${plural(n, 'time')}\nSent from: ${from}`);
   }
 
-  // One letter per email: signing again replaces the older letter.
+  // One letter per email, and the first one stays. Nobody can replace it by typing the same email.
+  // The same letter sent twice by a slow connection gets the same answer again.
   async letter(d, ip) {
     const at = Date.now();
     this.signed = this.signed.filter(s => at - s.at < 3600000);
     if (this.signed.length >= 100 || this.signed.filter(s => s.ip === ip).length >= 5) return null;
     this.signed.push({ at, ip });
+    const had = this.sql.exec('SELECT id, at, name, price, sign FROM letters WHERE email = ?', d.email).toArray()[0];
+    if (had) return had.name === d.name && had.price === d.price && had.sign === d.sign ? { id: had.id, at: had.at, emailed: false } : { taken: true };
     const set = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', c = [...crypto.getRandomValues(new Uint8Array(8))].map(n => set[n % set.length]).join(''), id = c.slice(0, 4) + '-' + c.slice(4);
-    this.sql.exec('INSERT OR REPLACE INTO letters (id, at, email, name, price, share, sign, name_image, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, at, d.email, d.name, d.price, d.share ? 1 : 0, d.sign, d.nameImage, VERSION);
+    this.sql.exec('INSERT INTO letters (id, at, email, name, price, share, sign, name_image, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, at, d.email, d.name, d.price, d.share ? 1 : 0, d.sign, d.nameImage, VERSION);
     const file = pdf({ ...d, id, at });
     await this.tell({ ...d, id }, file);
     return { id, at, emailed: await this.mail({ ...d, id }, file) };
