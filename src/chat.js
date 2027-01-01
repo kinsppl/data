@@ -1,12 +1,14 @@
 // Messages and bookings between a visitor of kinsppl.com and Jaywhy. The visitor uses the website, Jaywhy answers in Telegram.
-// POST /chat      the website: send, book, act (on a booking), host (apply to be a Kinsperson), busy, read, block, unblock or delete
+// POST /chat      the website: send, book, act (on a booking), host (apply to be a Kinsperson), busy, read, block, unblock or delete,
+//                 and enter, profile and leave for accounts (src/accounts.js)
 // POST /telegram  Telegram: Jaywhy's answers. Only his Telegram account, and only with the secret made below.
-// A chat belongs to whoever has its key. The key stays in the visitor's browser; here only its hash is kept.
+// A chat belongs to whoever has its key. The key stays in the visitor's browser; here only its hash is kept. Of an account, every browser has its own key.
 import { DurableObject } from 'cloudflare:workers';
 import { person } from './person.js';
 import * as BK from './bookings.js';
 import * as PAY from './stripe.js';
 import * as HOST from './hosts.js';
+import * as ACC from './accounts.js';
 
 export const CHAT_ORIGINS = ['https://kinsppl.com', 'https://www.kinsppl.com', 'https://kinsppl.github.io'];
 const HOOK = 'https://jaywhynot-server.kinsppl.workers.dev/telegram', HOOK_OLD = 'https://data.kinsppl.workers.dev/telegram';
@@ -58,10 +60,43 @@ export class Chat extends DurableObject {
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, booking TEXT, cents INTEGER, url TEXT, at INTEGER);
       CREATE TABLE IF NOT EXISTS returns (pi TEXT PRIMARY KEY, booking TEXT, at INTEGER);
       CREATE TABLE IF NOT EXISTS hosts (chat TEXT PRIMARY KEY, data TEXT, at INTEGER, sent INTEGER DEFAULT 0, again INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS accounts (chat TEXT PRIMARY KEY, profile TEXT, at INTEGER);
+      CREATE TABLE IF NOT EXISTS keys (id TEXT PRIMARY KEY, chat TEXT, at INTEGER);
+      CREATE INDEX IF NOT EXISTS keys_chat ON keys (chat, at);
     `);
     this.recent = [];
     this.tries = [];
     this.locks = new Set();   // bookings whose money is moving right now
+  }
+
+  /* ---------------------------------- accounts ---------------------------------- */
+  account(chat) { return this.sql.exec('SELECT * FROM accounts WHERE chat = ?', chat).toArray()[0]; }
+  /** Everything of one chat goes to another: what someone wrote or booked before they had an account. */
+  move(from, to) {
+    if (from === to) return;
+    for (const t of ['messages', 'hosts']) { this.sql.exec(`UPDATE OR IGNORE ${t} SET chat = ? WHERE chat = ?`, to, from); this.sql.exec(`DELETE FROM ${t} WHERE chat = ?`, from); }
+    for (const t of ['bookings', 'shown']) this.sql.exec(`UPDATE ${t} SET chat = ? WHERE chat = ?`, to, from);
+    const a = this.row(from), b = this.row(to); if (!a) return;
+    if (!b) return void this.sql.exec('UPDATE chats SET id = ? WHERE id = ?', to, from);
+    this.sql.exec('UPDATE chats SET last = MAX(last, ?), blocked = MAX(blocked, ?), stopped = MAX(stopped, ?) WHERE id = ?', a.last, a.blocked, a.stopped, to); this.sql.exec('DELETE FROM chats WHERE id = ?', from);
+  }
+  /** Google brought someone back to the website. This browser now opens their account. */
+  async enter(b, ip) {
+    const no = (error, status) => ({ status, body: { error } }), now = Date.now(), had = b.id !== b.browser && this.account(b.id);
+    let name = {}, chat = b.id;
+    if (!had) {   // the same sign-in, sent twice by a slow connection, needs no new code
+      this.recent = this.recent.filter(r => now - r.at < HOUR);
+      if (this.recent.filter(r => r.enter).length >= 300 || this.recent.filter(r => r.enter && r.ip === ip).length >= 30) return no('slow', 429);
+      this.recent.push({ at: now, ip, enter: true });
+      const who = await ACC.google(this.env, b.more?.code, b.more?.verifier); if (who.error) return no(who.error, who.error === 'code' ? 400 : 503);
+      name = who.name; chat = await sha('kinsppl-account:' + who.uid);
+      this.sql.exec('INSERT INTO accounts (chat, at) VALUES (?, ?) ON CONFLICT (chat) DO UPDATE SET at = excluded.at', chat, now);
+      this.sql.exec('INSERT OR REPLACE INTO keys VALUES (?, ?, ?)', b.browser, chat, now);
+      this.sql.exec('DELETE FROM keys WHERE chat = ? AND id NOT IN (SELECT id FROM keys WHERE chat = ? ORDER BY at DESC LIMIT 20)', chat, chat);
+      this.move(b.browser, chat);
+    }
+    const p = this.account(chat).profile, h = this.sql.exec('SELECT data FROM hosts WHERE chat = ?', chat).toArray()[0]?.data;
+    return { status: 200, body: { name, me: p ? JSON.parse(p) : null, host: h ? JSON.parse(h) : null, blocked: !!this.row(chat)?.blocked, ...this.view(chat) } };
   }
 
   row(id) { return this.sql.exec('SELECT * FROM chats WHERE id = ?', id).toArray()[0]; }
@@ -71,7 +106,7 @@ export class Chat extends DurableObject {
   }
   view(id, after = 0) {
     const c = this.row(id);
-    return { messages: c ? this.sql.exec('SELECT n, by, text, at FROM messages WHERE chat = ? AND n > ? ORDER BY n LIMIT 500', id, after).toArray() : [], left: this.left(id), stopped: !!c?.stopped, bookings: this.mine(id), busy: this.busyTimes(), pay: PAY.mode(this.env) };
+    return { messages: c ? this.sql.exec('SELECT n, by, text, at FROM messages WHERE chat = ? AND n > ? ORDER BY n LIMIT 500', id, after).toArray() : [], left: this.left(id), stopped: !!c?.stopped, account: !!this.account(id), bookings: this.mine(id), busy: this.busyTimes(), pay: PAY.mode(this.env) };
   }
 
   /* ---------------------------------- bookings ---------------------------------- */
@@ -171,6 +206,15 @@ export class Chat extends DurableObject {
   }
   async web(b, ip) {
     const ok = body => ({ status: 200, body }), no = (error, status = 400) => ({ status, body: { error } });
+    b.browser = b.id; b.id = this.sql.exec('SELECT chat FROM keys WHERE id = ?', b.id).toArray()[0]?.chat ?? b.id;   // from here on, the chat of the account
+    if (b.do === 'enter') return this.enter(b, ip);
+    if (b.do === 'leave') { this.sql.exec('DELETE FROM keys WHERE id = ?', b.browser); return ok({}); }
+    if (b.do === 'profile') {
+      if (!this.account(b.id)) return no('signin', 401);
+      const d = ACC.read(b.more?.me, clean, contact); if (typeof d === 'string') return no(d);
+      this.sql.exec('UPDATE accounts SET profile = ?, at = ? WHERE chat = ?', JSON.stringify(d), Date.now(), b.id); return ok({});
+    }
+    if (b.do === 'book' && PAY.mode(this.env) === 'live' && !this.account(b.id)) return no('signin', 401);   // real money only with an account, so a booking is never lost with a phone
     if (await this.unchecked(b)) return no('robot', 403);
     const c = this.row(b.id), now = Date.now();
     if (b.do === 'read') return ok(this.view(b.id, Number.isSafeInteger(b.after) && b.after > 0 ? b.after : 0));
@@ -179,7 +223,7 @@ export class Chat extends DurableObject {
       const list = this.sql.exec('SELECT id FROM bookings WHERE chat = ?', b.id).toArray().map(x => this.get(x.id));
       if (list.some(x => BK.OPEN.includes(x.data.status))) return no('open', 409);
       this.sql.exec('DELETE FROM outbox WHERE booking IN (SELECT id FROM bookings WHERE chat = ?)', b.id); this.sql.exec('DELETE FROM bookings WHERE chat = ?', b.id);
-      for (const [t, k] of [['messages', 'chat'], ['shown', 'chat'], ['hosts', 'chat'], ['chats', 'id']]) this.sql.exec(`DELETE FROM ${t} WHERE ${k} = ?`, b.id); return ok({});
+      for (const [t, k] of [['messages', 'chat'], ['shown', 'chat'], ['hosts', 'chat'], ['keys', 'chat'], ['accounts', 'chat'], ['chats', 'id']]) this.sql.exec(`DELETE FROM ${t} WHERE ${k} = ?`, b.id); return ok({});
     }
     if ((b.do === 'block' || b.do === 'unblock') && this.sql.exec('SELECT id FROM bookings WHERE chat = ?', b.id).toArray().some(x => this.locks.has(x.id))) return no('moment', 409);
     if (b.do === 'block' || b.do === 'unblock') { this.sql.exec('UPDATE chats SET blocked = ? WHERE id = ?', b.do === 'block' ? 1 : 0, b.id);
@@ -417,6 +461,7 @@ export class Chat extends DurableObject {
     const old = Date.now() - YEAR;
     this.sql.exec('DELETE FROM bookings WHERE chat IN (SELECT id FROM chats WHERE last < ?)', old);
     for (const [t, k] of [['messages', 'chat'], ['shown', 'chat'], ['hosts', 'chat'], ['chats', 'id']]) this.sql.exec(`DELETE FROM ${t} WHERE ${k} IN (SELECT id FROM chats WHERE last < ?)`, old);
+    this.sql.exec('DELETE FROM accounts WHERE at < ? AND chat NOT IN (SELECT id FROM chats)', old); this.sql.exec('DELETE FROM keys WHERE chat NOT IN (SELECT chat FROM accounts)');   // not used for a year
   }
 
   admin() { return this.env.TELEGRAM_ADMIN_ID?.trim() ?? ''; }

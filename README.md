@@ -23,6 +23,10 @@ Someone writes to Jaywhy on kinsppl.com. It arrives in Telegram, from the same b
 - Answer with `/stop` to stop a person from writing, `/allow` to undo it.
 - 3 messages before the first answer. Phone numbers, emails and links are blocked on both sides.
 - Kept: the name they gave, the messages and their times, until a year after the last message or until the person deletes their account. Messages already in Telegram stay there until you delete them.
+- Accounts (`src/accounts.js`): sign in with Google, through the Supabase project that Kinsmusic uses too. Off until the variable `SUPABASE_KEY` is set in Cloudflare (Supabase: the publishable key). In Supabase, the redirect address `https://www.kinsppl.com/my.html` has to be allowed.
+  - Kept here: first and last name, city, languages, likes and about, until the person deletes the account, or a year after it was last used. No email, and no Google or Supabase token.
+  - Someone who wrote or booked before they had an account keeps it: it moves into the account when they sign in on that browser.
+  - Without an account, old chats keep working. With a live Stripe key, a booking needs an account.
 - Optional secret `CHAT_BOT_TOKEN`: a second bot, so messages come in a chat of their own. Press Start in it first.
 
 ## Booking requests from kinsppl.com
